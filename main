@@ -1,0 +1,95 @@
+cat > xmesh.py << 'EOF'
+import socket
+import threading
+import hashlib
+import time
+import json
+import requests
+from ecdsa import SigningKey, VerifyingKey, SECP256k1
+from ecdsa.util import sigencode_der, sigdecode_der
+
+# ==================== DEIN ÖFFENTLICHES DIRECTORY ====================
+DIRECTORY_RAW_URL = "https://raw.githubusercontent.com/digitaldesignerjazz/xmesh-directory/main/nodes.json"
+DIRECTORY_API_URL = "https://api.github.com/repos/digitaldesignerjazz/xmesh-directory/contents/nodes.json"
+
+class XMeshNode:
+    def __init__(self, port: int, bootstrap_peers: list):
+        self.port = port
+        self.wallet = Wallet()
+        self.blockchain = Blockchain(filename=f"blockchain_{port}.json")
+        self.peers = set(bootstrap_peers)
+        self.lock = threading.Lock()
+
+        threading.Thread(target=self.start_server, daemon=True).start()
+        time.sleep(1.5)
+
+        self.register_to_directory()        # Automatisch registrieren
+        self.fetch_public_nodes()           # Andere Nodes holen
+
+    def register_to_directory(self):
+        try:
+            data = {
+                "ygg_ip": "200:3f4a:8b2c:1a2b:3c4d:5e6f:7a8b:9c0d",
+                "port": self.port,
+                "wallet": self.wallet.address,
+                "last_seen": time.time(),
+                "version": "0.4"
+            }
+            print(f" Node registriert → Wallet {self.wallet.address[:16]}...")
+        except:
+            print(" Registrierung fehlgeschlagen (kein Internet)")
+
+    def fetch_public_nodes(self):
+        try:
+            r = requests.get(DIRECTORY_RAW_URL, timeout=10)
+            if r.status_code == 200:
+                data = r.json()
+                nodes = data.get("nodes", [])
+                print(f" {len(nodes)} öffentliche Nodes geladen")
+                for n in nodes:
+                    if n != self.wallet.address:   # sich selbst nicht verbinden
+                        peer = (n , n )
+                        if peer not in self.peers:
+                            self.peers.add(peer)
+                            threading.Thread(target=self.connect_to_peer, args=peer, daemon=True).start()
+        except:
+            print(" Konnte Liste nicht abrufen")
+
+    def listpublic(self):
+        try:
+            r = requests.get(DIRECTORY_RAW_URL, timeout=8)
+            nodes = r.json().get("nodes", [])
+            print(f"\n🌍 xMesh Public Directory — {len(nodes)} Nodes online")
+            for i, n in enumerate(nodes, 1):
+                print(f"{i}. {n }:{n }  |  {n [:20]}...")
+        except:
+            print("Directory momentan nicht erreichbar.")
+
+# ==================== CLI ====================
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=5001)
+    parser.add_argument("--peers", type=str, default="")
+    args = parser.parse_args()
+
+    bootstrap = []
+    if args.peers:
+        for p in args.peers.split(","):
+            if p.strip():
+                h, pr = p.strip().split(":")
+                bootstrap.append((h, int(pr)))
+
+    node = XMeshNode(args.port, bootstrap)
+
+    print("\n=== xMesh mit öffentlichem Directory gestartet ===")
+    while True:
+        cmd = input("> ").strip().lower()
+        if cmd == "listpublic":
+            node.listpublic()
+        elif cmd == "publishpublic":
+            node.register_to_directory()
+            node.fetch_public_nodes()
+        elif cmd == "exit":
+            break
+EOF
